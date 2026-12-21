@@ -17,6 +17,7 @@ export COMPOSE_FILE="compose.prod.yaml:$HOME/compose.vps.yaml"
 
 # Parse command line arguments
 DEPLOYMENT_CHANNEL="main"
+RESET_DATABASE="false"
 while [[ $# -gt 0 ]]; do
     case $1 in
         --main)
@@ -27,12 +28,17 @@ while [[ $# -gt 0 ]]; do
             DEPLOYMENT_CHANNEL="legacy"
             shift
             ;;
+        --reset-database)
+            RESET_DATABASE="true"
+            shift
+            ;;
         --help|-h)
             echo "Usage: $0 [OPTIONS]"
             echo ""
             echo "Options:"
             echo "  --main     Deploy main branch [default]"
             echo "  --legacy   Deploy legacy branch"
+            echo "  --reset-database  Back up, then drop and recreate the eMush database (Eternaltwin accounts are kept)"
             echo "  --help, -h Show this help message"
             echo ""
             echo "Examples:"
@@ -478,6 +484,31 @@ setup_env_variables() {
     log_ok "Environment variables set"
 }
 
+reset_emush_database() {
+    # Back up the eMush database, then drop and recreate it empty.
+    # Only the `emush` database is touched: the Eternaltwin database (user accounts) lives
+    # in the same Postgres volume and is kept.
+    local backup_dir backup_file
+    backup_dir="$HOME/backups"
+    backup_file="${backup_dir}/emush-$(date -u +%Y%m%d-%H%M%S).sql"
+    mkdir -p "$backup_dir"
+
+    log_warn "Backing up eMush database to ${backup_file}..."
+    docker compose exec -T emush-database pg_dump -U emush emush > "$backup_file"
+    if [ ! -s "$backup_file" ]; then
+        echo -e "${RED}ERROR:${NC} Backup ${backup_file} is empty, aborting database reset."
+        exit 1
+    fi
+    chmod 600 "$backup_file"
+    log_ok "Backup written ($(du -h "$backup_file" | cut -f1))"
+
+    log_warn "Dropping and recreating eMush database..."
+    docker compose exec -T emush-database psql -v ON_ERROR_STOP=1 -U emush -d postgres \
+        -c 'DROP DATABASE emush WITH (FORCE);' \
+        -c 'CREATE DATABASE emush OWNER emush;'
+    log_ok "eMush database recreated"
+}
+
 launch_app() {
 	# Compute APP_URL from DOMAIN set in .env
 	local domain
@@ -493,6 +524,9 @@ launch_app() {
     docker compose run --rm emush-api php bin/console lexik:jwt:generate-keypair --no-interaction --skip-if-exists
     docker compose run --rm emush-eternaltwin yarn eternaltwin db sync
     docker compose up --force-recreate --remove-orphans -d --wait --wait-timeout 60
+    if [ "${RESET_DATABASE}" = "true" ]; then
+        reset_emush_database
+    fi
     docker compose run --rm emush-api php bin/console mush:migrate
     ensure_admin_id_from_database
     docker compose up --force-recreate --remove-orphans -d --wait --wait-timeout 60

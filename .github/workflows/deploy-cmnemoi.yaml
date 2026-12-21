@@ -8,6 +8,10 @@ on:
         type: choice
         options: [main, legacy]
         default: main
+      reset_database:
+        description: Back up, then drop and recreate the eMush database (Eternaltwin accounts are kept)
+        type: boolean
+        default: false
   # Rebuild every week to pick up security fixes of the base images.
   schedule:
     - cron: "0 5 * * 1"
@@ -36,4 +40,6 @@ jobs:
           port: ${{ secrets.PORT }}
           script: |
             cd www
-            CI=true ./deploy.cmnemoi.sh --${{ inputs.channel || 'legacy' }}
+            # Update the deploy scripts before running them, so new options are known.
+            git pull origin main
+            CI=true ./deploy.cmnemoi.sh --${{ inputs.channel || 'legacy' }}${{ inputs.reset_database && ' --reset-database' || '' }}
