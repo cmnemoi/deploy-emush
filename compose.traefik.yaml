@@ -2,7 +2,7 @@ name: traefik
 
 services:
   traefik:
-    image: traefik:3.5
+    image: traefik:v3.8
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
